@@ -16,14 +16,14 @@ sample_data <- tribble(
   ~`ALLOWANCE`, ~`COMMISSION`,
   ~`CASH ADVANCE COMPANY`, ~`CASH ADVANCE MANAGER`,
   ~`EMPLOYER EPF RATE`,
-  ~`MARITAL STATUS`, ~CHILDREN, ~EMAIL,
+  ~`MARITAL STATUS`, ~CHILDREN, ~EMAIL, ~SKBBK,
 
   "Ali Ahmad", "Maybank", "123-456-789", "900101-10-1234",
   3500, 1, 0, 0, 10, 4,
   100, 250,
   200, 0,
   0.13,
-  "married_spouse_not_working", 2, "thevaasiinen@gmail.com")
+  "married_spouse_not_working", 2, "thevaasiinen@gmail.com", TRUE)
 
   # "Siti Noor", "CIMB", "987-654-321", "920202-08-5678",
   # 4200, 0, 2, 0, 5, 0,
@@ -678,6 +678,7 @@ server <- function(input, output) {
     df <- ensure_col(df, "CASH ADVANCE COMPANY", 0)
     df <- ensure_col(df, "CASH ADVANCE MANAGER", 0)
     df <- ensure_col(df, "OVER_60", FALSE)
+    df <- ensure_col(df, "SKBBK", TRUE)
 
     df <- df %>%
       mutate(
@@ -704,6 +705,10 @@ server <- function(input, output) {
     # OPTIONAL EPF AGE FLAG
     df$OVER_60 <- as.logical(df$OVER_60)
     df$OVER_60[is.na(df$OVER_60)] <- FALSE
+
+    # OPTIONAL SKBBK FLAG (default TRUE = deduct; set FALSE to opt out)
+    df$SKBBK <- as.logical(df$SKBBK)
+    df$SKBBK[is.na(df$SKBBK)] <- TRUE
 
     df
   })
@@ -775,7 +780,7 @@ server <- function(input, output) {
 
         `EMPLOYER SOCSO` = socso$employer_fc,
         `EMPLOYEE SOCSO` = socso$employee_fc,
-        `EMPLOYEE SKBBK` = socso$employee_skbbk,
+        `EMPLOYEE SKBBK` = ifelse(SKBBK, socso$employee_skbbk, 0),
 
         `EMPLOYER EIS` = eis$employer_eis,
         `EMPLOYEE EIS` = eis$employee_eis,
