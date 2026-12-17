@@ -295,24 +295,6 @@ calc_eis <- function(wage, over_60 = FALSE) {
     select(employer_eis, employee_eis, total_eis)
 }
 
-# =====================================================
-# INCOME TAX (YOUR BRACKETS + YOUR RELIEFS APPROX)
-# =====================================================
-tax_annual_from_brackets <- function(chargeable_income) {
-  x <- max(chargeable_income, 0)
-  dplyr::case_when(
-    x <= 5000 ~ 0,
-    x <= 20000 ~ (x - 5000) * 0.01,
-    x <= 35000 ~ 150 + (x - 20000) * 0.03,
-    x <= 50000 ~ 600 + (x - 35000) * 0.06,
-    x <= 70000 ~ 1500 + (x - 50000) * 0.11,
-    x <= 100000 ~ 3700 + (x - 70000) * 0.19,
-    x <= 400000 ~ 9400 + (x - 100000) * 0.25,
-    x <= 600000 ~ 84400 + (x - 400000) * 0.26,
-    x <= 2000000 ~ 136400 + (x - 600000) * 0.28,
-    TRUE ~ 528400 + (x - 2000000) * 0.30
-  )
-}
 
 # =====================================================
 # EPF BANDED HELPERS (used for PCB relief only — actual
@@ -381,25 +363,54 @@ calc_epf <- function(wage, over_60 = FALSE) {
   )
 }
 
+# =====================================================
+# INCOME TAX - LHDN Computerised MTD (PCB) formula
+# Source: Spesifikasi Kaedah Pengiraan Berkomputer PCB 2026 (hasil.gov.my)
+# Month-1 convention: n = 11, no accumulated YTD values, LP = 0
+# =====================================================
+trunc2 <- function(x) trunc(x * 100) / 100
+
+mtd_round_5sen <- function(x) {
+  # Spec E.2: round UP to the nearest five cents (1-4 sen -> 5; 6-9 sen -> 10)
+  ceiling(x * 20) / 20
+}
+
 calc_pcb <- function(monthly_salary, status, children, epf_employee_monthly) {
-  relief_self <- 9000
-  relief_spouse <- ifelse(status == "married_spouse_not_working", 4000, 0)
-  relief_children <- children * 2000
+  n <- 11  # balance of months in the year (January convention)
 
-  epf_annual <- epf_employee_monthly * 12
-  epf_relief <- min(epf_annual, 4000)
+  # K1: EPF for current month; K2: estimated EPF for remaining months,
+  # both subject to the RM4,000/yr qualifying amount
+  K1 <- min(epf_employee_monthly, 4000)
+  K2 <- trunc2(min((4000 - K1) / n, K1))
 
-  chargeable_annual <-
-    monthly_salary * 12 -
-    relief_self - relief_spouse - relief_children - epf_relief
+  D  <- 9000                                                        # individual
+  S  <- ifelse(status == "married_spouse_not_working", 4000, 0)     # spouse
+  QC <- 2000 * children                                             # children
 
-  annual_tax <- tax_annual_from_brackets(chargeable_annual)
-  rebate_self <- ifelse(chargeable_annual <= 35000, 400, 0)
-  # Spouse rebate: extra RM400 when spouse has no income (joint assessment)
-  rebate_spouse <- ifelse(chargeable_annual <= 35000 &
-                            status == "married_spouse_not_working", 400, 0)
+  P <- trunc2((monthly_salary - K1) + (monthly_salary - K2) * n - D - S - QC)
 
-  round(max(annual_tax - rebate_self - rebate_spouse, 0) / 12, 2)
+  if (P <= 5000) return(0)
+
+  # Table 1 (YA2026): B embeds the individual (and spouse, Category 2) rebate
+  cat2 <- status == "married_spouse_not_working"
+  if      (P <= 20000)   { M <- 5000;    R <- 0.01; B <- ifelse(cat2, -800, -400) }
+  else if (P <= 35000)   { M <- 20000;   R <- 0.03; B <- ifelse(cat2, -650, -250) }
+  else if (P <= 50000)   { M <- 35000;   R <- 0.06; B <- 600 }
+  else if (P <= 70000)   { M <- 50000;   R <- 0.11; B <- 1500 }
+  else if (P <= 100000)  { M <- 70000;   R <- 0.19; B <- 3700 }
+  else if (P <= 400000)  { M <- 100000;  R <- 0.25; B <- 9400 }
+  else if (P <= 600000)  { M <- 400000;  R <- 0.26; B <- 84400 }
+  else if (P <= 2000000) { M <- 600000;  R <- 0.28; B <- 136400 }
+  else                   { M <- 2000000; R <- 0.30; B <- 528400 }
+
+  annual <- trunc2((P - M) * R) + B
+  if (annual <= 0) return(0)
+
+  mtd <- mtd_round_5sen(trunc2(annual / (n + 1)))
+
+  # Spec E.3: below RM10 the employer is not required to deduct
+  if (mtd < 10) return(0)
+  mtd
 }
 
 make_unique_sheet_name <- function(name, existing) {
